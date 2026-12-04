@@ -1,4 +1,4 @@
-# cacheward
+# kvstore
 
 ## Build
 
@@ -9,5 +9,5 @@ mvn package
 ## Usage
 
 ```bash
-java -jar target/cacheward-*.jar HELP
+java -jar target/kvstore-*.jar HELP
 ```

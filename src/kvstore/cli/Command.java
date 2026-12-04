@@ -1,4 +1,4 @@
-package cacheward.cli;
+package kvstore.cli;
 
 import java.util.Arrays;
 

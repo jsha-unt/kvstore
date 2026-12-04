@@ -1,7 +1,7 @@
 <project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>
-  <groupId>cacheward</groupId>
-  <artifactId>cacheward</artifactId>
+  <groupId>kvstore</groupId>
+  <artifactId>kvstore</artifactId>
   <version>0.1.0</version>
 
   <properties>
@@ -19,7 +19,7 @@
         <configuration>
           <archive>
             <manifest>
-              <mainClass>cacheward.cli.Main</mainClass>
+              <mainClass>kvstore.cli.Main</mainClass>
             </manifest>
           </archive>
         </configuration>
