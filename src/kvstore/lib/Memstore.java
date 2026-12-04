@@ -1,0 +1,115 @@
+package kvstore.lib;
+
+import static java.lang.foreign.ValueLayout.*;
+
+import java.lang.foreign.Arena;
+import java.lang.foreign.MemorySegment;
+import java.util.Arrays;
+
+public class Memstore {
+  // hash + key size + value size
+  private static final long HEADER_SIZE = 12;
+
+  private final MemorySegment mem;
+
+  public Memstore(long sizeBytes) {
+    mem = Arena.global().allocate(sizeBytes, 8);
+  }
+
+  static long align8(long n) {
+    return (n + 7) & ~7L;
+  }
+
+  static int bytesHash(byte[] bs) {
+    return Arrays.hashCode(bs);
+  }
+
+  private long findItemOffset(byte[] k, int khash, boolean includeFree) {
+    MemorySegment findKey = MemorySegment.ofArray(k);
+    long offset = 0;
+
+    while (true) {
+      if (offset + HEADER_SIZE > mem.byteSize()) {
+        // The MemorySegment is full.
+        return -1;
+      }
+
+      int hash = itemHash(offset);
+      int keyLen = itemKeyLength(offset);
+
+      if (keyLen == 0) {
+        if (includeFree) {
+          return offset;
+        } else {
+          return -1;
+        }
+      }
+
+      if (hash == khash
+          && k.length == keyLen
+          && MemorySegment.mismatch(
+                  mem, offset + HEADER_SIZE, offset + HEADER_SIZE + keyLen, findKey, 0, keyLen)
+              == -1) {
+        return offset;
+      }
+      int valLen = itemValLength(offset);
+      offset += align8(HEADER_SIZE + keyLen + valLen);
+    }
+  }
+
+  // Short helpers to read metadata.
+  // I expect the JVM to inline these.
+  private int itemKeyLength(long offset) {
+    return mem.get(JAVA_INT, offset + 4);
+  }
+
+  private int itemHash(long offset) {
+    return mem.get(JAVA_INT, offset);
+  }
+
+  private int itemValLength(long offset) {
+    return mem.get(JAVA_INT, offset + 8);
+  }
+
+  public synchronized boolean set(byte[] k, byte[] v) {
+    if (k.length == 0) throw new IllegalArgumentException("Key cannot be empty.");
+
+    int hash = bytesHash(k);
+    long itemOffset = findItemOffset(k, hash, true);
+    if (itemOffset < 0 || itemOffset + align8(HEADER_SIZE + k.length + v.length) > mem.byteSize()) {
+      // The MemorySegment is full, and we did not find k.
+      // Or we found k, but the item is too large for the
+      // remaining space.
+      return false;
+    }
+
+    mem.set(JAVA_INT, itemOffset, hash);
+    long offset = itemOffset + 4;
+
+    mem.set(JAVA_INT, offset, k.length);
+    offset += 4;
+
+    mem.set(JAVA_INT, offset, v.length);
+    offset += 4;
+
+    MemorySegment.copy(k, 0, mem, JAVA_BYTE, offset, k.length);
+    offset += k.length;
+
+    MemorySegment.copy(v, 0, mem, JAVA_BYTE, offset, v.length);
+
+    return true;
+  }
+
+  public synchronized byte[] get(byte[] k) {
+    long offset = findItemOffset(k, bytesHash(k), false);
+    if (offset < 0) return null;
+
+    int kLen = itemKeyLength(offset);
+    int vLen = itemValLength(offset);
+
+    long vOffset = offset + HEADER_SIZE + kLen;
+    byte[] v = new byte[vLen];
+    MemorySegment.copy(mem, JAVA_BYTE, vOffset, v, 0, vLen);
+    return v;
+  }
+}
