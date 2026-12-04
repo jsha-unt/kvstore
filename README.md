@@ -9,5 +9,6 @@ docker build -t kvstore .
 ## Usage
 
 ```bash
-docker run kvstore HELP
+touch data.db
+docker run -i --rm -v "$PWD/data.db:/data/data.db" kvstore HELP
 ```

@@ -8,4 +8,5 @@ RUN mvn -B package
 
 FROM eclipse-temurin:25-jre
 COPY --from=build /app/target/kvstore-*.jar /kvstore.jar
+WORKDIR /data
 ENTRYPOINT ["java", "-jar", "/kvstore.jar"]
