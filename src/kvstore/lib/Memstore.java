@@ -111,6 +111,10 @@ public class Memstore {
     return true;
   }
 
+  public synchronized boolean exists(byte[] k) {
+    return 0 <= findItemOffset(k, bytesHash(k), false);
+  }
+
   public synchronized byte[] get(byte[] k) {
     long offset = findItemOffset(k, bytesHash(k), false);
     if (offset < 0) return null;

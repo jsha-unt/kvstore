@@ -10,6 +10,10 @@ public class KVStore {
     return memstore.delete(k);
   }
 
+  public boolean exists(byte[] k) {
+    return memstore.exists(k);
+  }
+
   public byte[] get(byte[] k) {
     return memstore.get(k);
   }

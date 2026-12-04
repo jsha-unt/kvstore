@@ -1,0 +1,4 @@
+SET a 1
+EXISTS a
+DEL a
+EXISTS a

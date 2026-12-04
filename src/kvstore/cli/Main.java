@@ -1,6 +1,5 @@
 package kvstore.cli;
 
-
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import kvstore.lib.KVStore;
@@ -43,6 +42,9 @@ public final class Main {
           return false;
         }
         System.out.println("1");
+      }
+      case EXISTS -> {
+        System.out.println(kvstore.exists(a[0].getBytes()) ? "1" : "0");
       }
       case GET -> {
         byte[] v = kvstore.get(a[0].getBytes());
