@@ -100,6 +100,17 @@ public class Memstore {
     return true;
   }
 
+  public synchronized boolean delete(byte[] k) {
+    long offset = findItemOffset(k, bytesHash(k), false);
+    if (offset < 0) return false;
+
+    int kLen = itemKeyLength(offset);
+    int vLen = itemKeyLength(offset);
+    mem.set(JAVA_INT, offset + 4, 0);
+    mem.set(JAVA_INT, offset + 8, kLen + vLen);
+    return true;
+  }
+
   public synchronized byte[] get(byte[] k) {
     long offset = findItemOffset(k, bytesHash(k), false);
     if (offset < 0) return null;

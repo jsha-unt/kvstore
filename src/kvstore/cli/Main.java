@@ -37,6 +37,13 @@ public final class Main {
 
     String[] a = command.args();
     switch (command.name()) {
+      case DEL -> {
+        if (!kvstore.delete(a[0].getBytes())) {
+          System.err.println("Delete failed.");
+          return false;
+        }
+        System.out.println("1");
+      }
       case GET -> {
         byte[] v = kvstore.get(a[0].getBytes());
         System.out.println(v == null ? "" : new String(v));

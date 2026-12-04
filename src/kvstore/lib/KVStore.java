@@ -6,6 +6,10 @@ public class KVStore {
 
   private final Memstore memstore = new Memstore(DEFAULT_MEMSTORE_SIZE_BYTES);
 
+  public boolean delete(byte[] k) {
+    return memstore.delete(k);
+  }
+
   public byte[] get(byte[] k) {
     return memstore.get(k);
   }
