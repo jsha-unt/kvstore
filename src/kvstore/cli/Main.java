@@ -1,17 +1,55 @@
 package kvstore.cli;
 
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import kvstore.lib.KVStore;
 
 public final class Main {
-  public static void main(String[] args) {
+  public static void main(String[] args) throws Exception {
     KVStore kvstore = new KVStore();
 
+    if (args.length > 0) {
+      if (!run(kvstore, args)) {
+        System.exit(1);
+      }
+      return;
+    }
+
+    // When run with no arguments, commands are read from stdin.
+    BufferedReader in = new BufferedReader(new InputStreamReader(System.in));
+    String line;
+    while ((line = in.readLine()) != null) {
+      if (!line.isBlank()) {
+        run(kvstore, line.trim().split("\\s+"));
+      }
+    }
+  }
+
+  private static boolean run(KVStore kvstore, String[] words) {
     Command command;
     try {
-      command = Command.parse(args);
+      command = Command.parse(words);
     } catch (Exception e) {
       System.err.println(e.getMessage());
-      System.exit(1);
+      return false;
     }
+
+    String[] a = command.args();
+    switch (command.name()) {
+      case GET -> {
+        byte[] v = kvstore.get(a[0].getBytes());
+        System.out.println(v == null ? "" : new String(v));
+      }
+      case SET -> {
+        if (!kvstore.set(a[0].getBytes(), a[1].getBytes())) {
+          System.err.println("Out of memory.");
+          return false;
+        }
+        System.out.println("OK");
+      }
+      default -> {}
+    }
+    return true;
   }
 }
