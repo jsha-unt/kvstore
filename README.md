@@ -3,11 +3,11 @@
 ## Build
 
 ```bash
-mvn package
+docker build -t kvstore .
 ```
 
 ## Usage
 
 ```bash
-java -jar target/kvstore-*.jar HELP
+docker run kvstore HELP
 ```
