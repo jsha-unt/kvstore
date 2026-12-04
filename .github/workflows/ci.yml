@@ -1,0 +1,23 @@
+name: CI
+
+on: push
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Builds and runs tests.
+      - run: docker build -t kvstore .
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: lint
+        run: |
+          curl -LO https://github.com/google/google-java-format/releases/download/v2.0.0/google-java-format_linux-x86-64
+          chmod +x google-java-format_linux-x86-64
+          ./google-java-format_linux-x86-64 --dry-run $(find -name '*.java')
