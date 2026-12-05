@@ -29,6 +29,10 @@ public class Memstore {
     return Arrays.hashCode(bs);
   }
 
+  static long nowSeconds() {
+    return System.currentTimeMillis() / 1000;
+  }
+
   private long findItemOffset(byte[] k, int khash, boolean includeFree) {
     MemorySegment findKey = MemorySegment.ofArray(k);
     long offset = 0;
@@ -53,7 +57,7 @@ public class Memstore {
 
       if (hash == khash
           && k.length == keyLen
-          && expires == -1
+          && (expires == -1 || expires > nowSeconds())
           && MemorySegment.mismatch(
                   mem, offset + HEADER_SIZE, offset + HEADER_SIZE + keyLen, findKey, 0, keyLen)
               == -1) {
@@ -125,6 +129,17 @@ public class Memstore {
 
   public synchronized boolean exists(byte[] k) {
     return 0 <= findItemOffset(k, bytesHash(k), false);
+  }
+
+  public synchronized boolean expire(byte[] k, long ttlSeconds) {
+    if (ttlSeconds < 1) throw new IllegalArgumentException("TTL must be >= 1");
+
+    long offset = findItemOffset(k, bytesHash(k), false);
+    if (offset < 0) return false;
+
+    int expiration = (int) (nowSeconds() + ttlSeconds);
+    mem.set(JAVA_INT, offset + REL_EXPIRES, expiration);
+    return true;
   }
 
   public synchronized byte[] get(byte[] k) {

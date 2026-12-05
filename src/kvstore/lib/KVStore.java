@@ -14,6 +14,10 @@ public class KVStore {
     return memstore.exists(k);
   }
 
+  public boolean expire(byte[] k, long ttlSeconds) {
+    return memstore.expire(k, ttlSeconds);
+  }
+
   public byte[] get(byte[] k) {
     return memstore.get(k);
   }

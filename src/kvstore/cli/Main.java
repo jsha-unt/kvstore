@@ -46,9 +46,21 @@ public final class Main {
       case EXISTS -> {
         System.out.println(kvstore.exists(a[0].getBytes()) ? "1" : "0");
       }
+      case EXPIRE -> {
+        byte[] k = a[0].getBytes();
+        long secs = Long.parseLong(a[1]);
+        System.out.println(kvstore.expire(k, secs) ? "1" : "0");
+      }
       case GET -> {
         byte[] v = kvstore.get(a[0].getBytes());
         System.out.println(v == null ? "" : new String(v));
+      }
+      case INTERNAL_SLEEP -> {
+        try {
+          Thread.sleep(Long.parseLong(a[0]));
+        } catch (InterruptedException e) {
+
+        }
       }
       case SET -> {
         if (!kvstore.set(a[0].getBytes(), a[1].getBytes())) {
