@@ -33,9 +33,8 @@ public class Memstore {
     return System.currentTimeMillis() / 1000;
   }
 
-  private long findItemOffset(byte[] k, int khash, boolean includeFree) {
+  private long findItemOffset(byte[] k, int khash, long offset, boolean includeFree) {
     MemorySegment findKey = MemorySegment.ofArray(k);
-    long offset = 0;
 
     while (true) {
       if (offset + HEADER_SIZE > mem.byteSize()) {
@@ -69,7 +68,7 @@ public class Memstore {
   }
 
   private long findItemOffsetExisting(byte[] k) {
-    return findItemOffset(k, bytesHash(k), false);
+    return findItemOffset(k, bytesHash(k), 0, false);
   }
 
   // Short helpers to read metadata.
@@ -94,13 +93,35 @@ public class Memstore {
     if (k.length == 0) throw new IllegalArgumentException("Key cannot be empty.");
 
     int hash = bytesHash(k);
-    long itemOffset = findItemOffset(k, hash, true);
-    if (itemOffset < 0 || itemOffset + align8(HEADER_SIZE + k.length + v.length) > mem.byteSize()) {
-      // The MemorySegment is full, and we did not find k.
-      // Or we found k, but the item is too large for the
-      // remaining space.
-      return false;
+    long itemOffset = findItemOffset(k, hash, 0, true);
+    long itemSize = align8(HEADER_SIZE + k.length + v.length);
+
+    // We didn't find a slot at all, OOM
+    if (itemOffset < 0) return false;
+
+    // We found a free slot at the end or we happened to find a used slot
+    // near the end
+    // AND there is not enough space, OOM
+    if (itemOffset + itemSize > mem.byteSize()) return false;
+
+    int kLen = itemKeyLength(itemOffset);
+    int vLen = itemValLength(itemOffset);
+    long oldSize = align8(HEADER_SIZE + kLen + vLen);
+
+    // We found a used slot and aligned size differs
+    if (kLen > 0 && itemSize != oldSize) {
+      long oldOffset = itemOffset;
+
+      // Find a new slot
+      itemOffset = findItemOffset(k, hash, oldOffset + oldSize, true);
+      if (itemOffset < 0 || itemOffset + itemSize > mem.byteSize()) return false; // OOM
+
+      // Mark the old item as deleted
+      mem.set(JAVA_INT, oldOffset + REL_EXPIRES, 0);
     }
+
+    // We found a free slot at the end and there is enough space
+    // OR we found a used slot and aligned size is the same
 
     long offset = itemOffset + REL_KEY_HASH;
     mem.set(JAVA_INT, offset, hash);
