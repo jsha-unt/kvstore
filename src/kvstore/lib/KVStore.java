@@ -1,27 +1,23 @@
 package kvstore.lib;
 
-import static java.nio.file.StandardOpenOption.APPEND;
-import static java.nio.file.StandardOpenOption.CREATE;
-
-import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 
 public class KVStore {
   // 10 MiB
   private static final long DEFAULT_MEMSTORE_SIZE_BYTES = 10 * 1024 * 1024;
 
   private final Memstore memstore = new Memstore(DEFAULT_MEMSTORE_SIZE_BYTES);
-  private final OutputStream db;
+  // Commands are not recorded until a db is set.
+  private OutputStream db;
 
-  public KVStore() throws IOException {
-    db = new BufferedOutputStream(Files.newOutputStream(Path.of("data.db"), CREATE, APPEND));
+  public void setDb(OutputStream db) {
+    this.db = db;
   }
 
   private void record(String cmd, byte[]... args) {
+    if (db == null) return;
     try {
       db.write(new Long(Memstore.nowSeconds()).toString().getBytes());
       db.write(' ');
