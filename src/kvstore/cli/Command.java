@@ -9,6 +9,7 @@ record Command(Name name, String[] args) {
     EXISTS(1, 1, "<key>"),
     EXPIRE(2, 2, "<key> <seconds>"),
     EXIT(0, 0, ""),
+    FLUSHDB(0, 0, ""),
     GET(1, 1, "<key>"),
     HELP(0, 0, ""),
     INCR(1, 1, "<key>"),

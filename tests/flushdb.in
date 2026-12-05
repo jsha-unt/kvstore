@@ -1,0 +1,7 @@
+SET a x
+SET b y
+FLUSHDB
+GET a
+SET c z
+GET b
+GET c

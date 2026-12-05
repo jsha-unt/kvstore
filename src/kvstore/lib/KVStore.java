@@ -18,6 +18,10 @@ public class KVStore {
     return memstore.expire(k, ttlSeconds);
   }
 
+  public void flush() {
+    memstore.flush();
+  }
+
   public byte[] get(byte[] k) {
     return memstore.get(k);
   }

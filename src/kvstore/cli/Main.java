@@ -54,6 +54,10 @@ public final class Main {
         long secs = Long.parseLong(a[1]);
         System.out.println(kvstore.expire(k, secs) ? "1" : "0");
       }
+      case FLUSHDB -> {
+        kvstore.flush();
+        System.out.println("OK");
+      }
       case GET -> {
         byte[] v = kvstore.get(a[0].getBytes());
         System.out.println(v == null ? "" : new String(v));

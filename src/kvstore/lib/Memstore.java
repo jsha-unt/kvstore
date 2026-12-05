@@ -167,6 +167,10 @@ public class Memstore {
     return true;
   }
 
+  public synchronized void flush() {
+    mem.fill((byte) 0);
+  }
+
   public synchronized byte[] get(byte[] k) {
     long offset = findItemOffsetExisting(k);
     if (offset < 0) return null;
