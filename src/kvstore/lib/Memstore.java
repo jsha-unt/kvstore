@@ -7,12 +7,13 @@ import java.lang.foreign.MemorySegment;
 import java.util.Arrays;
 
 public class Memstore {
-  // hash + key size + value size
-  private static final long HEADER_SIZE = 12;
+  // (4) hash + (4) expires + (4) key size + (4) value size
+  private static final long HEADER_SIZE = 16;
 
   private static final long REL_KEY_HASH = 0;
-  private static final long REL_KEY_LEN = 4;
-  private static final long REL_VAL_LEN = 8;
+  private static final long REL_EXPIRES = 4;
+  private static final long REL_KEY_LEN = 8;
+  private static final long REL_VAL_LEN = 12;
 
   private final MemorySegment mem;
 
@@ -39,6 +40,7 @@ public class Memstore {
       }
 
       int hash = itemHash(offset);
+      int expires = itemExpires(offset);
       int keyLen = itemKeyLength(offset);
 
       if (keyLen == 0) {
@@ -51,6 +53,7 @@ public class Memstore {
 
       if (hash == khash
           && k.length == keyLen
+          && expires == -1
           && MemorySegment.mismatch(
                   mem, offset + HEADER_SIZE, offset + HEADER_SIZE + keyLen, findKey, 0, keyLen)
               == -1) {
@@ -63,6 +66,10 @@ public class Memstore {
 
   // Short helpers to read metadata.
   // I expect the JVM to inline these.
+  private int itemExpires(long offset) {
+    return mem.get(JAVA_INT, offset + REL_EXPIRES);
+  }
+
   private int itemKeyLength(long offset) {
     return mem.get(JAVA_INT, offset + REL_KEY_LEN);
   }
@@ -90,6 +97,9 @@ public class Memstore {
     long offset = itemOffset + REL_KEY_HASH;
     mem.set(JAVA_INT, offset, hash);
 
+    offset = itemOffset + REL_EXPIRES;
+    mem.set(JAVA_INT, offset, -1);
+
     offset = itemOffset + REL_KEY_LEN;
     mem.set(JAVA_INT, offset, k.length);
 
@@ -109,10 +119,7 @@ public class Memstore {
     long offset = findItemOffset(k, bytesHash(k), false);
     if (offset < 0) return false;
 
-    int kLen = itemKeyLength(offset);
-    int vLen = itemKeyLength(offset);
-    mem.set(JAVA_INT, offset + REL_KEY_LEN, 0);
-    mem.set(JAVA_INT, offset + REL_VAL_LEN, kLen + vLen);
+    mem.set(JAVA_INT, offset + REL_EXPIRES, 0);
     return true;
   }
 
