@@ -4,7 +4,9 @@ import static java.lang.foreign.ValueLayout.*;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 
 public class Memstore {
   // (4) hash + (4) expires + (4) key size + (4) value size
@@ -196,6 +198,46 @@ public class Memstore {
     }
     x += n;
     return set(k, Long.toString(x).getBytes()) ? x : null;
+  }
+
+  private int compareKey(long offset, int keyLen, MemorySegment k) {
+    long i = MemorySegment.mismatch(mem, offset, offset + keyLen, k, 0, k.byteSize());
+
+    // The keys are equal.
+    if (i == -1) return 0;
+
+    // When one key is a prefix of the other, the prefix comes first.
+    if (i == keyLen) return -1;
+    if (i == k.byteSize()) return 1;
+
+    return Byte.compareUnsigned(mem.get(JAVA_BYTE, offset + i), k.get(JAVA_BYTE, i));
+  }
+
+  public synchronized List<byte[]> range(byte[] start, byte[] end) {
+    List<byte[]> keys = new ArrayList<>();
+    MemorySegment startSeg = MemorySegment.ofArray(start);
+    MemorySegment endSeg = MemorySegment.ofArray(end);
+    long now = nowSeconds();
+    long offset = 0;
+
+    while (offset + HEADER_SIZE <= mem.byteSize()) {
+      int expires = itemExpires(offset);
+      int keyLen = itemKeyLength(offset);
+      if (keyLen == 0) break;
+
+      long keyOffset = offset + HEADER_SIZE;
+      if ((expires == -1 || expires > now)
+          && compareKey(keyOffset, keyLen, startSeg) >= 0
+          && (end.length == 0 || compareKey(keyOffset, keyLen, endSeg) <= 0)) {
+        byte[] k = new byte[keyLen];
+        MemorySegment.copy(mem, JAVA_BYTE, keyOffset, k, 0, keyLen);
+        keys.add(k);
+      }
+      offset += align8(HEADER_SIZE + keyLen + itemValLength(offset));
+    }
+
+    keys.sort(Arrays::compareUnsigned);
+    return keys;
   }
 
   public synchronized long ttl(byte[] k) {

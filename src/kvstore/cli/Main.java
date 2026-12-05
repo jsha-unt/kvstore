@@ -119,6 +119,15 @@ public final class Main {
           }
         }
       }
+      case RANGE -> {
+        // Convert literal "" to empty string to signify an open bound
+        String start = a[0].equals("\"\"") ? "" : a[0];
+        String end = a[1].equals("\"\"") ? "" : a[1];
+        for (byte[] k : kvstore.range(start.getBytes(), end.getBytes())) {
+          System.out.println(new String(k));
+        }
+        System.out.println("END");
+      }
       case SET -> {
         if (!kvstore.set(a[0].getBytes(), a[1].getBytes())) {
           System.err.println("Out of memory.");

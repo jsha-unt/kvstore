@@ -16,6 +16,7 @@ record Command(Name name, String[] args) {
     INTERNAL_SLEEP(1, 1, "<milliseconds>"),
     MGET(1, 64, "<key> [<key>]*"),
     MSET(2, 128, "<key> <value> [<key> <value>]*"),
+    RANGE(2, 2, "<start> <end>"),
     SET(2, 2, "<key> <value>"),
     TTL(1, 1, "<key>");
 

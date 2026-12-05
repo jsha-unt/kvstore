@@ -1,0 +1,11 @@
+SET e 5
+SET c 3
+SET a 1
+SET bb 0
+SET d 4
+SET dd 6
+SET b 2
+DEL bb
+RANGE b d
+RANGE "" c
+RANGE d ""

@@ -3,6 +3,7 @@ package kvstore.lib;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
+import java.util.List;
 
 public class KVStore {
   // 10 MiB
@@ -60,6 +61,10 @@ public class KVStore {
     Long v = memstore.incr(k, n);
     if (v != null) record("SET", k, v.toString().getBytes());
     return v;
+  }
+
+  public List<byte[]> range(byte[] start, byte[] end) {
+    return memstore.range(start, end);
   }
 
   public boolean set(byte[] k, byte[] v) {
