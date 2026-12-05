@@ -10,6 +10,10 @@ public class Memstore {
   // hash + key size + value size
   private static final long HEADER_SIZE = 12;
 
+  private static final long REL_KEY_HASH = 0;
+  private static final long REL_KEY_LEN = 4;
+  private static final long REL_VAL_LEN = 8;
+
   private final MemorySegment mem;
 
   public Memstore(long sizeBytes) {
@@ -60,15 +64,15 @@ public class Memstore {
   // Short helpers to read metadata.
   // I expect the JVM to inline these.
   private int itemKeyLength(long offset) {
-    return mem.get(JAVA_INT, offset + 4);
+    return mem.get(JAVA_INT, offset + REL_KEY_LEN);
   }
 
   private int itemHash(long offset) {
-    return mem.get(JAVA_INT, offset);
+    return mem.get(JAVA_INT, offset + REL_KEY_HASH);
   }
 
   private int itemValLength(long offset) {
-    return mem.get(JAVA_INT, offset + 8);
+    return mem.get(JAVA_INT, offset + REL_VAL_LEN);
   }
 
   public synchronized boolean set(byte[] k, byte[] v) {
@@ -83,15 +87,16 @@ public class Memstore {
       return false;
     }
 
-    mem.set(JAVA_INT, itemOffset, hash);
-    long offset = itemOffset + 4;
+    long offset = itemOffset + REL_KEY_HASH;
+    mem.set(JAVA_INT, offset, hash);
 
+    offset = itemOffset + REL_KEY_LEN;
     mem.set(JAVA_INT, offset, k.length);
-    offset += 4;
 
+    offset = itemOffset + REL_VAL_LEN;
     mem.set(JAVA_INT, offset, v.length);
-    offset += 4;
 
+    offset = itemOffset + HEADER_SIZE;
     MemorySegment.copy(k, 0, mem, JAVA_BYTE, offset, k.length);
     offset += k.length;
 
@@ -106,8 +111,8 @@ public class Memstore {
 
     int kLen = itemKeyLength(offset);
     int vLen = itemKeyLength(offset);
-    mem.set(JAVA_INT, offset + 4, 0);
-    mem.set(JAVA_INT, offset + 8, kLen + vLen);
+    mem.set(JAVA_INT, offset + REL_KEY_LEN, 0);
+    mem.set(JAVA_INT, offset + REL_VAL_LEN, kLen + vLen);
     return true;
   }
 
