@@ -22,6 +22,10 @@ public class KVStore {
     return memstore.get(k);
   }
 
+  public synchronized Long incr(byte[] k, long n) {
+    return memstore.incr(k, n);
+  }
+
   public boolean set(byte[] k, byte[] v) {
     return memstore.set(k, v);
   }

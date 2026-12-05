@@ -36,6 +36,9 @@ public final class Main {
 
     String[] a = command.args();
     switch (command.name()) {
+      case DECR -> {
+        return incr(kvstore, a[0].getBytes(), -1);
+      }
       case DEL -> {
         if (!kvstore.delete(a[0].getBytes())) {
           System.err.println("Delete failed.");
@@ -54,6 +57,9 @@ public final class Main {
       case GET -> {
         byte[] v = kvstore.get(a[0].getBytes());
         System.out.println(v == null ? "" : new String(v));
+      }
+      case INCR -> {
+        return incr(kvstore, a[0].getBytes(), 1);
       }
       case INTERNAL_SLEEP -> {
         try {
@@ -74,6 +80,17 @@ public final class Main {
       }
       default -> {}
     }
+    return true;
+  }
+
+  private static boolean incr(KVStore kvstore, byte[] k, long n) {
+    Long v = kvstore.incr(k, n);
+    if (v == null) {
+      System.err.println("Invalid value or out of memory.");
+      return false;
+    }
+
+    System.out.println(v);
     return true;
   }
 }

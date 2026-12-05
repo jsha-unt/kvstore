@@ -155,6 +155,20 @@ public class Memstore {
     return v;
   }
 
+  public synchronized Long incr(byte[] k, long n) {
+    byte[] v = get(k);
+    long x = 0;
+    if (v != null) {
+      try {
+        x = Long.parseLong(new String(v));
+      } catch (NumberFormatException e) {
+        return null;
+      }
+    }
+    x += n;
+    return set(k, Long.toString(x).getBytes()) ? x : null;
+  }
+
   public synchronized long ttl(byte[] k) {
     long offset = findItemOffset(k, bytesHash(k), false);
     if (offset < 0) return -2;

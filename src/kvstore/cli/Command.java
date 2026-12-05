@@ -4,12 +4,14 @@ import java.util.Arrays;
 
 record Command(Name name, String[] args) {
   enum Name {
+    DECR(1, 1, "<key>"),
     DEL(1, 1, "<key>"),
     EXISTS(1, 1, "<key>"),
     EXPIRE(2, 2, "<key> <seconds>"),
     EXIT(0, 0, ""),
     GET(1, 1, "<key>"),
     HELP(0, 0, ""),
+    INCR(1, 1, "<key>"),
     INTERNAL_SLEEP(1, 1, "<milliseconds>"),
     SET(2, 2, "<key> <value>"),
     TTL(1, 1, "<key>");

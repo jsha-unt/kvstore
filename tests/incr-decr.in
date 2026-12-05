@@ -1,0 +1,9 @@
+INCR a
+INCR a
+GET a
+DECR b
+SET c 5
+DECR c
+SET d x
+INCR d
+GET d
