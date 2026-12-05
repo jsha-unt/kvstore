@@ -1,0 +1,9 @@
+TTL missing
+SET a x
+TTL a
+EXPIRE a 60
+TTL a
+EXPIRE a 1
+TTL a
+INTERNAL_SLEEP 1100
+TTL a

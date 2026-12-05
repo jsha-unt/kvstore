@@ -25,4 +25,8 @@ public class KVStore {
   public boolean set(byte[] k, byte[] v) {
     return memstore.set(k, v);
   }
+
+  public long ttl(byte[] k) {
+    return memstore.ttl(k);
+  }
 }

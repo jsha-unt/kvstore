@@ -154,4 +154,12 @@ public class Memstore {
     MemorySegment.copy(mem, JAVA_BYTE, vOffset, v, 0, vLen);
     return v;
   }
+
+  public synchronized long ttl(byte[] k) {
+    long offset = findItemOffset(k, bytesHash(k), false);
+    if (offset < 0) return -2;
+    int expires = itemExpires(offset);
+    if (expires == -1) return -1;
+    return expires - nowSeconds();
+  }
 }

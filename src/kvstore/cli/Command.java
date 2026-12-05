@@ -11,7 +11,8 @@ record Command(Name name, String[] args) {
     GET(1, 1, "<key>"),
     HELP(0, 0, ""),
     INTERNAL_SLEEP(1, 1, "<milliseconds>"),
-    SET(2, 2, "<key> <value>");
+    SET(2, 2, "<key> <value>"),
+    TTL(1, 1, "<key>");
 
     final int min;
     final int max;

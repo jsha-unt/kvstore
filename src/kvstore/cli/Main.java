@@ -69,6 +69,9 @@ public final class Main {
         }
         System.out.println("OK");
       }
+      case TTL -> {
+        System.out.println(kvstore.ttl(a[0].getBytes()));
+      }
       default -> {}
     }
     return true;
