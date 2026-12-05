@@ -99,6 +99,26 @@ public final class Main {
 
         }
       }
+      case MGET -> {
+        for (String k : a) {
+          byte[] v = kvstore.get(k.getBytes());
+          System.out.println(v == null ? "" : new String(v));
+        }
+      }
+      case MSET -> {
+        if (a.length % 2 > 0) {
+          System.err.println("usage: MSET " + command.name().usage);
+          return false;
+        }
+        for (int i = 0; i < a.length; i += 2) {
+          if (kvstore.set(a[i].getBytes(), a[i + 1].getBytes())) {
+            System.out.println("OK");
+          } else {
+            System.err.println("Out of memory.");
+            return false;
+          }
+        }
+      }
       case SET -> {
         if (!kvstore.set(a[0].getBytes(), a[1].getBytes())) {
           System.err.println("Out of memory.");
