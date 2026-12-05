@@ -68,6 +68,10 @@ public class Memstore {
     }
   }
 
+  private long findItemOffsetExisting(byte[] k) {
+    return findItemOffset(k, bytesHash(k), false);
+  }
+
   // Short helpers to read metadata.
   // I expect the JVM to inline these.
   private int itemExpires(long offset) {
@@ -120,7 +124,7 @@ public class Memstore {
   }
 
   public synchronized boolean delete(byte[] k) {
-    long offset = findItemOffset(k, bytesHash(k), false);
+    long offset = findItemOffsetExisting(k);
     if (offset < 0) return false;
 
     mem.set(JAVA_INT, offset + REL_EXPIRES, 0);
@@ -128,13 +132,13 @@ public class Memstore {
   }
 
   public synchronized boolean exists(byte[] k) {
-    return 0 <= findItemOffset(k, bytesHash(k), false);
+    return 0 <= findItemOffsetExisting(k);
   }
 
   public synchronized boolean expire(byte[] k, long ttlSeconds) {
     if (ttlSeconds < 1) throw new IllegalArgumentException("TTL must be >= 1");
 
-    long offset = findItemOffset(k, bytesHash(k), false);
+    long offset = findItemOffsetExisting(k);
     if (offset < 0) return false;
 
     int expiration = (int) (nowSeconds() + ttlSeconds);
@@ -143,7 +147,7 @@ public class Memstore {
   }
 
   public synchronized byte[] get(byte[] k) {
-    long offset = findItemOffset(k, bytesHash(k), false);
+    long offset = findItemOffsetExisting(k);
     if (offset < 0) return null;
 
     int kLen = itemKeyLength(offset);
@@ -170,7 +174,7 @@ public class Memstore {
   }
 
   public synchronized long ttl(byte[] k) {
-    long offset = findItemOffset(k, bytesHash(k), false);
+    long offset = findItemOffsetExisting(k);
     if (offset < 0) return -2;
     int expires = itemExpires(offset);
     if (expires == -1) return -1;
