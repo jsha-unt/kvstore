@@ -16,6 +16,7 @@ public final class Main {
   public static void main(String[] args) throws Exception {
     KVStore kvstore = new KVStore();
     Path db = Path.of("data.db");
+    replay(kvstore, db);
     kvstore.setDb(new BufferedOutputStream(Files.newOutputStream(db, CREATE, APPEND)));
 
     if (args.length > 0) {
@@ -32,6 +33,22 @@ public final class Main {
       if (!line.isBlank()) {
         run(kvstore, line.trim().split("\\s+"));
       }
+    }
+  }
+
+  private static void replay(KVStore kvstore, Path db) throws Exception {
+    if (!Files.exists(db)) return;
+    PrintStream out = System.out;
+    PrintStream err = System.err;
+    System.setOut(new PrintStream(OutputStream.nullOutputStream()));
+    System.setErr(new PrintStream(OutputStream.nullOutputStream()));
+    try {
+      for (String line : Files.readAllLines(db)) {
+        run(kvstore, line.split(" ", 2)[1].split(" "));
+      }
+    } finally {
+      System.setOut(out);
+      System.setErr(err);
     }
   }
 
