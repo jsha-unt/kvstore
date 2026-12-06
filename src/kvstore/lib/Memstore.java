@@ -9,13 +9,35 @@ import java.util.Arrays;
 import java.util.List;
 
 public class Memstore {
-  // (4) hash + (4) expires + (4) key size + (4) value size
-  private static final long HEADER_SIZE = 16;
+  // (8 bytes) = left (28 bits) + right (28 bits) + flags (8 bits)
+  // + (4 bytes) hash + (4 bytes) xmin + (4 bytes) xmax
+  // + (4 bytes) key length (8 bits) + value length (24 bits)
+  // left and right are reserved for future pointers.
+  // xmin and xmax are reserved for future MVCC.
+  private static final long HEADER_SIZE = 24;
+  private static final long EXPIRES_SIZE = 4;
 
-  private static final long REL_KEY_HASH = 0;
-  private static final long REL_EXPIRES = 4;
-  private static final long REL_KEY_LEN = 8;
-  private static final long REL_VAL_LEN = 12;
+  private static final long REL_LINKS_FLAGS = 0;
+  private static final long REL_KEY_HASH = 8;
+  private static final long REL_XMIN = 12;
+  private static final long REL_XMAX = 16;
+  private static final long REL_LENS = 20;
+
+  // Flag bits
+  // Bits 0-2 and 5-8 are reserved for future use.
+
+  // Indicates that the item has a 4-byte expires time
+  // right after the header, before the key.
+  private static final int FLAG_HAS_EXPIRES = 1 << 3;
+
+  // The item is not visible to any active transactions due to
+  // deletion, expiration, having an updated value for the key
+  // written elsewhere, or having been created by an
+  // aborted transaction.
+  private static final int FLAG_DEAD = 1 << 4;
+
+  private static final int MAX_KEY_LEN = 0xFF;
+  private static final int MAX_VAL_LEN = 0xFFFFFF;
 
   private final MemorySegment mem;
 
@@ -60,12 +82,11 @@ public class Memstore {
           && k.length == keyLen
           && (expires == -1 || expires > nowSeconds())
           && MemorySegment.mismatch(
-                  mem, offset + HEADER_SIZE, offset + HEADER_SIZE + keyLen, findKey, 0, keyLen)
+                  mem, itemKeyOffset(offset), itemKeyOffset(offset) + keyLen, findKey, 0, keyLen)
               == -1) {
         return offset;
       }
-      int valLen = itemValLength(offset);
-      offset += align8(HEADER_SIZE + keyLen + valLen);
+      offset += itemSize(offset);
     }
   }
 
@@ -75,12 +96,36 @@ public class Memstore {
 
   // Short helpers to read metadata.
   // I expect the JVM to inline these.
+  private int itemFlags(long offset) {
+    return (int) mem.get(JAVA_LONG, offset + REL_LINKS_FLAGS) & 0xFF;
+  }
+
+  private void setItemFlag(long offset, int flag) {
+    long links_flags = mem.get(JAVA_LONG, offset + REL_LINKS_FLAGS);
+    mem.set(JAVA_LONG, offset + REL_LINKS_FLAGS, links_flags | flag);
+  }
+
+  // Returns the item expiration in seconds after the epoch,
+  // 0 if it is dead,
+  // and -1 if it doesn't expire.
   private int itemExpires(long offset) {
-    return mem.get(JAVA_INT, offset + REL_EXPIRES);
+    int flags = itemFlags(offset);
+    if ((flags & FLAG_DEAD) != 0) return 0;
+    if ((flags & FLAG_HAS_EXPIRES) == 0) return -1;
+    return mem.get(JAVA_INT, offset + HEADER_SIZE);
+  }
+
+  private long itemKeyOffset(long offset) {
+    boolean hasExpires = (itemFlags(offset) & FLAG_HAS_EXPIRES) != 0;
+    return offset + HEADER_SIZE + (hasExpires ? EXPIRES_SIZE : 0);
+  }
+
+  private long itemSize(long offset) {
+    return align8(itemKeyOffset(offset) - offset + itemKeyLength(offset) + itemValLength(offset));
   }
 
   private int itemKeyLength(long offset) {
-    return mem.get(JAVA_INT, offset + REL_KEY_LEN);
+    return mem.get(JAVA_INT, offset + REL_LENS) >>> 24;
   }
 
   private int itemHash(long offset) {
@@ -88,15 +133,24 @@ public class Memstore {
   }
 
   private int itemValLength(long offset) {
-    return mem.get(JAVA_INT, offset + REL_VAL_LEN);
+    return mem.get(JAVA_INT, offset + REL_LENS) & MAX_VAL_LEN;
   }
 
   public synchronized boolean set(byte[] k, byte[] v) {
+    return setRaw(k, v, -1);
+  }
+
+  // Sets an item with optional expiration.
+  // expires of -1 indicates no expiration.
+  private boolean setRaw(byte[] k, byte[] v, int expires) {
     if (k.length == 0) throw new IllegalArgumentException("Key cannot be empty.");
+    if (k.length > MAX_KEY_LEN) throw new IllegalArgumentException("Key is too long.");
+    if (v.length > MAX_VAL_LEN) throw new IllegalArgumentException("Value is too long.");
 
     int hash = bytesHash(k);
     long itemOffset = findItemOffset(k, hash, 0, true);
-    long itemSize = align8(HEADER_SIZE + k.length + v.length);
+    long expiresSize = expires == -1 ? 0 : EXPIRES_SIZE;
+    long itemSize = align8(HEADER_SIZE + expiresSize + k.length + v.length);
 
     // We didn't find a slot at all, OOM
     if (itemOffset < 0) return false;
@@ -107,8 +161,7 @@ public class Memstore {
     if (itemOffset + itemSize > mem.byteSize()) return false;
 
     int kLen = itemKeyLength(itemOffset);
-    int vLen = itemValLength(itemOffset);
-    long oldSize = align8(HEADER_SIZE + kLen + vLen);
+    long oldSize = itemSize(itemOffset);
 
     // We found a used slot and aligned size differs
     if (kLen > 0 && itemSize != oldSize) {
@@ -119,25 +172,22 @@ public class Memstore {
       if (itemOffset < 0 || itemOffset + itemSize > mem.byteSize()) return false; // OOM
 
       // Mark the old item as deleted
-      mem.set(JAVA_INT, oldOffset + REL_EXPIRES, 0);
+      setItemFlag(oldOffset, FLAG_DEAD);
     }
 
     // We found a free slot at the end and there is enough space
     // OR we found a used slot and aligned size is the same
 
-    long offset = itemOffset + REL_KEY_HASH;
-    mem.set(JAVA_INT, offset, hash);
+    mem.set(JAVA_LONG, itemOffset + REL_LINKS_FLAGS, expires == -1 ? 0 : FLAG_HAS_EXPIRES);
+    mem.set(JAVA_INT, itemOffset + REL_KEY_HASH, hash);
+    mem.set(JAVA_INT, itemOffset + REL_LENS, k.length << 24 | v.length);
 
-    offset = itemOffset + REL_EXPIRES;
-    mem.set(JAVA_INT, offset, -1);
+    long offset = itemOffset + HEADER_SIZE;
+    if (expires != -1) {
+      mem.set(JAVA_INT, offset, expires);
+      offset += EXPIRES_SIZE;
+    }
 
-    offset = itemOffset + REL_KEY_LEN;
-    mem.set(JAVA_INT, offset, k.length);
-
-    offset = itemOffset + REL_VAL_LEN;
-    mem.set(JAVA_INT, offset, v.length);
-
-    offset = itemOffset + HEADER_SIZE;
     MemorySegment.copy(k, 0, mem, JAVA_BYTE, offset, k.length);
     offset += k.length;
 
@@ -150,7 +200,7 @@ public class Memstore {
     long offset = findItemOffsetExisting(k);
     if (offset < 0) return false;
 
-    mem.set(JAVA_INT, offset + REL_EXPIRES, 0);
+    setItemFlag(offset, FLAG_DEAD);
     return true;
   }
 
@@ -165,8 +215,13 @@ public class Memstore {
     if (offset < 0) return false;
 
     int expiration = (int) (nowSeconds() + ttlSeconds);
-    mem.set(JAVA_INT, offset + REL_EXPIRES, expiration);
-    return true;
+    if (itemExpires(offset) != -1) {
+      mem.set(JAVA_INT, offset + HEADER_SIZE, expiration);
+      return true;
+    }
+
+    // Rewrite the item with an expires field.
+    return setRaw(k, get(k), expiration);
   }
 
   public synchronized void flush() {
@@ -180,7 +235,7 @@ public class Memstore {
     int kLen = itemKeyLength(offset);
     int vLen = itemValLength(offset);
 
-    long vOffset = offset + HEADER_SIZE + kLen;
+    long vOffset = itemKeyOffset(offset) + kLen;
     byte[] v = new byte[vLen];
     MemorySegment.copy(mem, JAVA_BYTE, vOffset, v, 0, vLen);
     return v;
@@ -225,7 +280,7 @@ public class Memstore {
       int keyLen = itemKeyLength(offset);
       if (keyLen == 0) break;
 
-      long keyOffset = offset + HEADER_SIZE;
+      long keyOffset = itemKeyOffset(offset);
       if ((expires == -1 || expires > now)
           && compareKey(keyOffset, keyLen, startSeg) >= 0
           && (end.length == 0 || compareKey(keyOffset, keyLen, endSeg) <= 0)) {
@@ -233,7 +288,7 @@ public class Memstore {
         MemorySegment.copy(mem, JAVA_BYTE, keyOffset, k, 0, keyLen);
         keys.add(k);
       }
-      offset += align8(HEADER_SIZE + keyLen + itemValLength(offset));
+      offset += itemSize(offset);
     }
 
     keys.sort(Arrays::compareUnsigned);
