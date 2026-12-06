@@ -12,8 +12,13 @@ public class Memstore {
   // (8 bytes) = left (28 bits) + right (28 bits) + flags (8 bits)
   // + (4 bytes) hash + (4 bytes) xmin + (4 bytes) xmax
   // + (4 bytes) key length (8 bits) + value length (24 bits)
-  // xmin and xmax are reserved for future MVCC.
   // left and right are the treap's child pointers.
+  // xmin is the ID of the transaction that created the item.
+  // xmax is the ID of the transaction that disposed of the item.
+  // Both can be 0 when the change was performed outside of a transaction.
+  // We use a very simple single-threaded transaction
+  // model where aborted transactions get reversed.
+  // MVCC is left as an exercise for the reader.
   private static final long HEADER_SIZE = 24;
   private static final long EXPIRES_SIZE = 4;
 
@@ -57,6 +62,11 @@ public class Memstore {
 
   // The next offset following all allocated memory.
   private long nextFreeOffset = 0;
+
+  // The active transaction. 0 when no transaction is active.
+  private int txn = 0;
+  // A counter for the last transaction number.
+  private int lastTxn = 0;
 
   public Memstore(long sizeBytes) {
     mem = Arena.global().allocate(sizeBytes, 8);
@@ -221,6 +231,16 @@ public class Memstore {
     mem.set(JAVA_LONG, offset + REL_LINKS_FLAGS, links_flags | flag);
   }
 
+  private void clearItemFlag(long offset, int flag) {
+    long links_flags = mem.get(JAVA_LONG, offset + REL_LINKS_FLAGS);
+    mem.set(JAVA_LONG, offset + REL_LINKS_FLAGS, links_flags & ~flag);
+  }
+
+  private void markItemDead(long offset) {
+    setItemFlag(offset, FLAG_DEAD);
+    mem.set(JAVA_INT, offset + REL_XMAX, txn);
+  }
+
   // Returns the item expiration in seconds after the epoch,
   // 0 if it is dead,
   // and -1 if it doesn't expire.
@@ -252,6 +272,14 @@ public class Memstore {
     return mem.get(JAVA_INT, offset + REL_LENS) & MAX_VAL_LEN;
   }
 
+  private int itemXmax(long offset) {
+    return mem.get(JAVA_INT, offset + REL_XMAX);
+  }
+
+  private int itemXmin(long offset) {
+    return mem.get(JAVA_INT, offset + REL_XMIN);
+  }
+
   public synchronized boolean set(byte[] k, byte[] v) {
     return setRaw(k, v, -1);
   }
@@ -271,7 +299,8 @@ public class Memstore {
 
     long itemOffset;
     long links;
-    if (old != -1 && itemSize(old) == itemSize) {
+    // If in a transaction, we don't overwrite so that rollbacks work.
+    if (old != -1 && itemSize(old) == itemSize && (txn == 0 || itemXmin(old) == txn)) {
       // New item has same size as the old, so overwrite old.
       itemOffset = old;
       // Keep the links, zero out the flags.
@@ -288,6 +317,8 @@ public class Memstore {
     int flags = (expires == -1 ? 0 : FLAG_HAS_EXPIRES);
     mem.set(JAVA_LONG, itemOffset + REL_LINKS_FLAGS, links | flags);
     mem.set(JAVA_INT, itemOffset + REL_KEY_HASH, hash);
+    mem.set(JAVA_INT, itemOffset + REL_XMIN, txn);
+    mem.set(JAVA_INT, itemOffset + REL_XMAX, 0);
     mem.set(JAVA_INT, itemOffset + REL_LENS, k.length << 24 | v.length);
 
     long offset = itemOffset + HEADER_SIZE;
@@ -305,7 +336,8 @@ public class Memstore {
       if (old == -1) {
         root = insert(root, itemOffset, key);
       } else {
-        setItemFlag(old, FLAG_DEAD);
+        // Don't overwrite the xmax of an existing dead item.
+        if ((itemFlags(old) & FLAG_DEAD) == 0) markItemDead(old);
         root = replace(root, old, itemOffset, key);
       }
     }
@@ -317,7 +349,7 @@ public class Memstore {
     long offset = findItemOffsetExisting(k);
     if (offset < 0) return false;
 
-    setItemFlag(offset, FLAG_DEAD);
+    markItemDead(offset);
     return true;
   }
 
@@ -332,7 +364,8 @@ public class Memstore {
     if (offset < 0) return false;
 
     int expiration = (int) (nowSeconds() + ttlSeconds);
-    if (itemExpires(offset) != -1) {
+    // If in a transaction, we don't overwrite so that rollbacks work.
+    if (itemExpires(offset) != -1 && (txn == 0 || itemXmin(offset) == txn)) {
       mem.set(JAVA_INT, offset + HEADER_SIZE, expiration);
       return true;
     }
@@ -341,10 +374,54 @@ public class Memstore {
     return setRaw(k, get(k), expiration);
   }
 
+  public synchronized boolean begin() {
+    if (txn != 0) return false;
+
+    txn = ++lastTxn;
+    return true;
+  }
+
+  // We don't have to do anything special when a transaction
+  // is committed, since aborts are responsible for removing stale data.
+  public synchronized boolean commit() {
+    if (txn == 0) return false;
+
+    txn = 0;
+    return true;
+  }
+
+  // When a transaction is aborted, we have to roll back all of the
+  // items that it created with xmin = txn and all of the items that it
+  // removed with xmax = txn.
+  public synchronized boolean abort() {
+    if (txn == 0) return false;
+
+    // Scan each item in series.
+    for (long offset = 0; offset < nextFreeOffset; offset += itemSize(offset)) {
+      if (txn == itemXmin(offset)) {
+        setItemFlag(offset, FLAG_DEAD);
+      } else if (txn == itemXmax(offset)) {
+        // Reverse markItemDead
+        clearItemFlag(offset, FLAG_DEAD);
+        mem.set(JAVA_INT, offset + REL_XMAX, 0);
+        MemorySegment k = mem.asSlice(itemKeyOffset(offset), itemKeyLength(offset));
+        long node = findNode(k);
+        if (node != offset) root = replace(root, node, offset, k);
+      }
+    }
+
+    txn = 0;
+    return true;
+  }
+
   public synchronized void flush() {
     root = -1;
     nextFreeOffset = 0;
     mem.fill((byte) 0);
+
+    // flush wipes out all transaction records
+    txn = 0;
+    lastTxn = 0;
   }
 
   public synchronized byte[] get(byte[] k) {

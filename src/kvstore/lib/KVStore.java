@@ -34,6 +34,27 @@ public class KVStore {
     }
   }
 
+  public boolean abort() {
+    if (!memstore.abort()) return false;
+
+    record("ABORT");
+    return true;
+  }
+
+  public boolean begin() {
+    if (!memstore.begin()) return false;
+
+    record("BEGIN");
+    return true;
+  }
+
+  public boolean commit() {
+    if (!memstore.commit()) return false;
+
+    record("COMMIT");
+    return true;
+  }
+
   public boolean delete(byte[] k) {
     record("DEL", k);
     return memstore.delete(k);

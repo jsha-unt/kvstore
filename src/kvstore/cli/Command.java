@@ -4,6 +4,9 @@ import java.util.Arrays;
 
 record Command(Name name, String[] args) {
   enum Name {
+    ABORT(0, 0, ""),
+    BEGIN(0, 0, ""),
+    COMMIT(0, 0, ""),
     DECR(1, 1, "<key>"),
     DEL(1, 1, "<key>"),
     EXISTS(1, 1, "<key>"),

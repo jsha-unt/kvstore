@@ -1,0 +1,29 @@
+SET a 1
+SET b 22
+SET c 3
+SET e 5
+BEGIN
+SET a 9
+SET b 333
+SET b 4444
+DEL c
+SET d 5
+EXPIRE e 100
+GET a
+GET b
+GET c
+GET d
+ABORT
+GET a
+GET b
+GET c
+GET d
+EXISTS d
+TTL e
+BEGIN
+SET a 7
+DEL b
+COMMIT
+GET a
+GET b
+RANGE "" ""

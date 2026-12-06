@@ -18,6 +18,12 @@ public final class Main {
     Path db = Path.of("data.db");
     replay(kvstore, db);
     kvstore.setDb(new BufferedOutputStream(Files.newOutputStream(db, CREATE, APPEND)));
+    // If a transaction was still active after reading the entire db log,
+    // then we don't have the full transaction, and it must be rolled back.
+    // This will also write ABORT to the log so future restores will know that
+    // the transaction stopped here.
+    // If there was no transaction active, then this has no effect.
+    kvstore.abort();
 
     if (args.length > 0) {
       if (!run(kvstore, args)) {
@@ -63,6 +69,15 @@ public final class Main {
 
     String[] a = command.args();
     switch (command.name()) {
+      case ABORT -> {
+        return maybe(kvstore.abort(), "There is no active transaction");
+      }
+      case BEGIN -> {
+        return maybe(kvstore.begin(), "There is already an active transaction");
+      }
+      case COMMIT -> {
+        return maybe(kvstore.commit(), "There is no active transaction");
+      }
       case DECR -> {
         return incr(kvstore, a[0].getBytes(), -1);
       }
@@ -141,6 +156,15 @@ public final class Main {
       default -> {}
     }
     return true;
+  }
+
+  private static boolean maybe(boolean success, String message) {
+    if (success) {
+      System.out.println("OK");
+    } else {
+      System.err.println(message);
+    }
+    return success;
   }
 
   private static boolean incr(KVStore kvstore, byte[] k, long n) {
