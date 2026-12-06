@@ -49,8 +49,23 @@ public class Memstore {
     return (n + 7) & ~7L;
   }
 
+  // Returns a hash of the bytes.
+  // We start with the normal Java hash, but this is not suitable for
+  // purposes that need randomly-distributed inputs because similar bytes
+  // produce similar hashes.
+  // We a technique called avalanching to make small input changes cause
+  // large changes in the output.
+  // See http://zimbry.blogspot.com/2011/09/better-bit-mixing-improving-on.html
+  // Since we have 32-bit hashes, we use the 32-bit finalizer from Murmur3
+  // as seen in https://github.com/vigna/fastutil/blob/e70f36a137c349efa50f346818d16917a9f91986/src/it/unimi/dsi/fastutil/HashCommon.java#L34-L49
   static int bytesHash(byte[] bs) {
-    return Arrays.hashCode(bs);
+    int h = Arrays.hashCode(bs);
+    h ^= h >>> 16;
+    h *= 0x85ebca6b;
+    h ^= h >>> 13;
+    h *= 0xc2b2ae35;
+    h ^= h >>> 16;
+    return h;
   }
 
   static long nowSeconds() {
