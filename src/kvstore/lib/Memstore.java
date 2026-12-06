@@ -12,8 +12,8 @@ public class Memstore {
   // (8 bytes) = left (28 bits) + right (28 bits) + flags (8 bits)
   // + (4 bytes) hash + (4 bytes) xmin + (4 bytes) xmax
   // + (4 bytes) key length (8 bits) + value length (24 bits)
-  // left and right are reserved for future pointers.
   // xmin and xmax are reserved for future MVCC.
+  // left and right are the treap's child pointers.
   private static final long HEADER_SIZE = 24;
   private static final long EXPIRES_SIZE = 4;
 
@@ -39,7 +39,24 @@ public class Memstore {
   private static final int MAX_KEY_LEN = 0xFF;
   private static final int MAX_VAL_LEN = 0xFFFFFF;
 
+  // Left and right pointers for a simple treap implementation
+  // based on https://nrk.neocities.org/articles/simple-treap
+  // except that we retain left and right pointers
+  // and we use a hash of the key for priorities
+  // rather than a random number generator.
+  // The child pointers are 28 bits, (offset / 8) + 1
+  // 0 means there is no child at that position.
+  private static final long POINTER_MASK = (1L << 28) - 1;
+  private static final int LEFT_SHIFT = 36;
+  private static final int RIGHT_SHIFT = 8;
+
   private final MemorySegment mem;
+
+  // The root of the treap.
+  private long root = -1;
+
+  // The next offset following all allocated memory.
+  private long nextFreeOffset = 0;
 
   public Memstore(long sizeBytes) {
     mem = Arena.global().allocate(sizeBytes, 8);
@@ -57,7 +74,9 @@ public class Memstore {
   // large changes in the output.
   // See http://zimbry.blogspot.com/2011/09/better-bit-mixing-improving-on.html
   // Since we have 32-bit hashes, we use the 32-bit finalizer from Murmur3
-  // as seen in https://github.com/vigna/fastutil/blob/e70f36a137c349efa50f346818d16917a9f91986/src/it/unimi/dsi/fastutil/HashCommon.java#L34-L49
+  // as seen in https://nullprogram.com/blog/2018/07/31/
+  // and
+  // https://github.com/vigna/fastutil/blob/e70f36a137c349efa50f346818d16917a9f91986/src/it/unimi/dsi/fastutil/HashCommon.java#L34-L49
   static int bytesHash(byte[] bs) {
     int h = Arrays.hashCode(bs);
     h ^= h >>> 16;
@@ -72,47 +91,129 @@ public class Memstore {
     return System.currentTimeMillis() / 1000;
   }
 
-  private long findItemOffset(byte[] k, int khash, long offset, boolean includeFree) {
-    MemorySegment findKey = MemorySegment.ofArray(k);
+  // Returns the offset of the treap node for k
+  // or -1 if k is not in the treap.
+  // Returns expired and deleted nodes.
+  private long findNode(MemorySegment k) {
+    long offset = root;
 
-    while (true) {
-      if (offset + HEADER_SIZE > mem.byteSize()) {
-        // The MemorySegment is full.
-        return -1;
-      }
-
-      int hash = itemHash(offset);
-      int expires = itemExpires(offset);
-      int keyLen = itemKeyLength(offset);
-
-      if (keyLen == 0) {
-        if (includeFree) {
-          return offset;
-        } else {
-          return -1;
-        }
-      }
-
-      if (hash == khash
-          && k.length == keyLen
-          && (expires == -1 || expires > nowSeconds())
-          && MemorySegment.mismatch(
-                  mem, itemKeyOffset(offset), itemKeyOffset(offset) + keyLen, findKey, 0, keyLen)
-              == -1) {
-        return offset;
-      }
-      offset += itemSize(offset);
+    while (offset != -1) {
+      int c = compareNode(offset, k);
+      if (c == 0) return offset;
+      // If k < the node's key, look for k on the left.
+      offset = c > 0 ? itemLeft(offset) : itemRight(offset);
     }
+
+    return -1;
   }
 
+  // Returns the offset of a valid treap node for k,
+  // or -1 if there is no valid node for k.
   private long findItemOffsetExisting(byte[] k) {
-    return findItemOffset(k, bytesHash(k), 0, false);
+    long node = findNode(MemorySegment.ofArray(k));
+
+    if (node == -1) return -1;
+
+    int expires = itemExpires(node);
+    if (expires == -1 || expires > nowSeconds()) return node;
+    return -1;
+  }
+
+  // Returns the new subtree root after inserting item into the subtree.
+  // The caller must store the new subtree root as their node's child.
+  private long insert(long rootOffset, long itemOffset, MemorySegment k) {
+    // At an empty slot, so just insert the new item here.
+    if (rootOffset == -1) return itemOffset;
+
+    // k < goes on the left
+    // k >= goes on the right
+    // After inserting, check if the child's priority is greater than ours.
+    // If so, rotate it over us to keep the priority order correct.
+    if (compareNode(rootOffset, k) > 0) {
+      long childOffset = insert(itemLeft(rootOffset), itemOffset, k);
+      setItemLeft(rootOffset, childOffset);
+      if (itemHash(childOffset) > itemHash(rootOffset)) return rotateRight(rootOffset);
+    } else {
+      long childOffset = insert(itemRight(rootOffset), itemOffset, k);
+      setItemRight(rootOffset, childOffset);
+      if (itemHash(childOffset) > itemHash(rootOffset)) return rotateLeft(rootOffset);
+    }
+
+    return rootOffset;
+  }
+
+  // Returns the new subtree root after replacing item in-place in the subtree.
+  // The caller must store the new subtree root as their node's child.
+  private long replace(long rootOffset, long oldOffset, long itemOffset, MemorySegment k) {
+    if (rootOffset == oldOffset) {
+      setItemLeft(itemOffset, itemLeft(oldOffset));
+      setItemRight(itemOffset, itemRight(oldOffset));
+      return itemOffset;
+    }
+
+    if (compareNode(rootOffset, k) > 0) {
+      long newChild = replace(itemLeft(rootOffset), oldOffset, itemOffset, k);
+      setItemLeft(rootOffset, newChild);
+    } else {
+      long newChild = replace(itemRight(rootOffset), oldOffset, itemOffset, k);
+      setItemRight(rootOffset, newChild);
+    }
+
+    return rootOffset;
+  }
+
+  private long rotateLeft(long offset) {
+    long right = itemRight(offset);
+    setItemRight(offset, itemLeft(right));
+    setItemLeft(right, offset);
+    return right;
+  }
+
+  private long rotateRight(long offset) {
+    long left = itemLeft(offset);
+    setItemLeft(offset, itemRight(left));
+    setItemRight(left, offset);
+    return left;
   }
 
   // Short helpers to read metadata.
   // I expect the JVM to inline these.
+  private static long decodePointer(long pointer) {
+    pointer &= POINTER_MASK;
+    if (pointer == 0) return -1;
+    return (pointer - 1) * 8;
+  }
+
+  private static long encodePointer(long offset) {
+    if (offset == -1) return 0;
+    return offset / 8 + 1;
+  }
+
   private int itemFlags(long offset) {
     return (int) mem.get(JAVA_LONG, offset + REL_LINKS_FLAGS) & 0xFF;
+  }
+
+  private long itemLeft(long offset) {
+    return decodePointer(mem.get(JAVA_LONG, offset + REL_LINKS_FLAGS) >>> LEFT_SHIFT);
+  }
+
+  private long itemRight(long offset) {
+    return decodePointer(mem.get(JAVA_LONG, offset + REL_LINKS_FLAGS) >>> RIGHT_SHIFT);
+  }
+
+  private void setItemLeft(long offset, long child) {
+    setPointer(offset, LEFT_SHIFT, child);
+  }
+
+  private void setItemRight(long offset, long child) {
+    setPointer(offset, RIGHT_SHIFT, child);
+  }
+
+  private void setPointer(long offset, int shift, long child) {
+    long word = mem.get(JAVA_LONG, offset + REL_LINKS_FLAGS);
+    word &= ~(POINTER_MASK << shift);
+    word |= encodePointer(child) << shift;
+    mem.set(JAVA_LONG, offset + REL_LINKS_FLAGS, word);
   }
 
   private void setItemFlag(long offset, int flag) {
@@ -163,37 +264,29 @@ public class Memstore {
     if (v.length > MAX_VAL_LEN) throw new IllegalArgumentException("Value is too long.");
 
     int hash = bytesHash(k);
-    long itemOffset = findItemOffset(k, hash, 0, true);
+    MemorySegment key = MemorySegment.ofArray(k);
     long expiresSize = expires == -1 ? 0 : EXPIRES_SIZE;
     long itemSize = align8(HEADER_SIZE + expiresSize + k.length + v.length);
+    long old = findNode(key);
 
-    // We didn't find a slot at all, OOM
-    if (itemOffset < 0) return false;
+    long itemOffset;
+    long links;
+    if (old != -1 && itemSize(old) == itemSize) {
+      // New item has same size as the old, so overwrite old.
+      itemOffset = old;
+      // Keep the links, zero out the flags.
+      links = mem.get(JAVA_LONG, old + REL_LINKS_FLAGS) & ~0xFFL;
+    } else {
+      if (nextFreeOffset + itemSize > mem.byteSize()) return false; // OOM
 
-    // We found a free slot at the end or we happened to find a used slot
-    // near the end
-    // AND there is not enough space, OOM
-    if (itemOffset + itemSize > mem.byteSize()) return false;
-
-    int kLen = itemKeyLength(itemOffset);
-    long oldSize = itemSize(itemOffset);
-
-    // We found a used slot and aligned size differs
-    if (kLen > 0 && itemSize != oldSize) {
-      long oldOffset = itemOffset;
-
-      // Find a new slot
-      itemOffset = findItemOffset(k, hash, oldOffset + oldSize, true);
-      if (itemOffset < 0 || itemOffset + itemSize > mem.byteSize()) return false; // OOM
-
-      // Mark the old item as deleted
-      setItemFlag(oldOffset, FLAG_DEAD);
+      // Create a new item in the free space.
+      itemOffset = nextFreeOffset;
+      nextFreeOffset += itemSize;
+      links = 0;
     }
 
-    // We found a free slot at the end and there is enough space
-    // OR we found a used slot and aligned size is the same
-
-    mem.set(JAVA_LONG, itemOffset + REL_LINKS_FLAGS, expires == -1 ? 0 : FLAG_HAS_EXPIRES);
+    int flags = (expires == -1 ? 0 : FLAG_HAS_EXPIRES);
+    mem.set(JAVA_LONG, itemOffset + REL_LINKS_FLAGS, links | flags);
     mem.set(JAVA_INT, itemOffset + REL_KEY_HASH, hash);
     mem.set(JAVA_INT, itemOffset + REL_LENS, k.length << 24 | v.length);
 
@@ -207,6 +300,15 @@ public class Memstore {
     offset += k.length;
 
     MemorySegment.copy(v, 0, mem, JAVA_BYTE, offset, v.length);
+
+    if (itemOffset != old) {
+      if (old == -1) {
+        root = insert(root, itemOffset, key);
+      } else {
+        setItemFlag(old, FLAG_DEAD);
+        root = replace(root, old, itemOffset, key);
+      }
+    }
 
     return true;
   }
@@ -240,6 +342,8 @@ public class Memstore {
   }
 
   public synchronized void flush() {
+    root = -1;
+    nextFreeOffset = 0;
     mem.fill((byte) 0);
   }
 
@@ -281,6 +385,11 @@ public class Memstore {
     if (i == k.byteSize()) return 1;
 
     return Byte.compareUnsigned(mem.get(JAVA_BYTE, offset + i), k.get(JAVA_BYTE, i));
+  }
+
+  // Returns the comparison of the offset's key to k.
+  private int compareNode(long offset, MemorySegment k) {
+    return compareKey(itemKeyOffset(offset), itemKeyLength(offset), k);
   }
 
   public synchronized List<byte[]> range(byte[] start, byte[] end) {
