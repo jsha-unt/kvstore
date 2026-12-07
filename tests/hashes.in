@@ -1,0 +1,15 @@
+HSET h field1 hashval1
+HSET h field2 hashval2
+HSET h field1 new
+HGET h field1
+HGET h field2
+HGET h missing
+HGET nokey f
+HGETALL h
+HGETALL nokey
+LRANGE h 0 -1
+RPUSH l a
+HGET l a
+SET s x
+HSET s f v
+HGET s f

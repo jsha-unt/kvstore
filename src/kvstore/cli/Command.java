@@ -15,11 +15,18 @@ record Command(Name name, String[] args) {
     FLUSHDB(0, 0, ""),
     GET(1, 1, "<key>"),
     HELP(0, 0, ""),
+    HGET(2, 2, "<key> <field>"),
+    HGETALL(1, 1, "<key>"),
+    HSET(3, 3, "<key> <field> <value>"),
     INCR(1, 1, "<key>"),
     INTERNAL_SLEEP(1, 1, "<milliseconds>"),
+    LPOP(1, 1, "<key>"),
+    LPUSH(2, 2, "<key> <value>"),
+    LRANGE(3, 3, "<key> <start> <stop>"),
     MGET(1, 64, "<key> [<key>]*"),
     MSET(2, 128, "<key> <value> [<key> <value>]*"),
     RANGE(2, 2, "<start> <end>"),
+    RPUSH(2, 2, "<key> <value>"),
     SET(2, 2, "<key> <value>"),
     TTL(1, 1, "<key>");
 

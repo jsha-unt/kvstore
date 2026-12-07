@@ -4,6 +4,7 @@ import static java.lang.foreign.ValueLayout.*;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -29,7 +30,12 @@ public class Memstore {
   private static final long REL_LENS = 20;
 
   // Flag bits
-  // Bits 0-2 and 5-8 are reserved for future use.
+  // Bits 5-7 are reserved for future use.
+
+  // Bits 0-2 hold the item's type.
+  // Only bit 0 is currently used.
+  private static final int TYPE_STRING = 0;
+  private static final int TYPE_LIST = 1;
 
   // Indicates that the item has a 4-byte expires time
   // right after the header, before the key.
@@ -127,6 +133,16 @@ public class Memstore {
     int expires = itemExpires(node);
     if (expires == -1 || expires > nowSeconds()) return node;
     return -1;
+  }
+
+  private long findItemOffsetTyped(byte[] k, int type) {
+    long offset = findItemOffsetExisting(k);
+
+    if (offset >= 0 && itemType(offset) != type) {
+      throw new IllegalArgumentException("Type mismatch");
+    }
+
+    return offset;
   }
 
   // Returns the new subtree root after inserting item into the subtree.
@@ -268,8 +284,19 @@ public class Memstore {
     return mem.get(JAVA_INT, offset + REL_KEY_HASH);
   }
 
+  private int itemType(long offset) {
+    return itemFlags(offset) & 0b111;
+  }
+
   private int itemValLength(long offset) {
     return mem.get(JAVA_INT, offset + REL_LENS) & MAX_VAL_LEN;
+  }
+
+  private byte[] itemValue(long offset) {
+    int n = itemValLength(offset);
+    byte[] v = new byte[n];
+    MemorySegment.copy(mem, JAVA_BYTE, itemKeyOffset(offset) + itemKeyLength(offset), v, 0, n);
+    return v;
   }
 
   private int itemXmax(long offset) {
@@ -281,12 +308,12 @@ public class Memstore {
   }
 
   public synchronized boolean set(byte[] k, byte[] v) {
-    return setRaw(k, v, -1);
+    return setRaw(k, v, -1, TYPE_STRING);
   }
 
   // Sets an item with optional expiration.
   // expires of -1 indicates no expiration.
-  private boolean setRaw(byte[] k, byte[] v, int expires) {
+  private boolean setRaw(byte[] k, byte[] v, int expires, int type) {
     if (k.length == 0) throw new IllegalArgumentException("Key cannot be empty.");
     if (k.length > MAX_KEY_LEN) throw new IllegalArgumentException("Key is too long.");
     if (v.length > MAX_VAL_LEN) throw new IllegalArgumentException("Value is too long.");
@@ -314,7 +341,7 @@ public class Memstore {
       links = 0;
     }
 
-    int flags = (expires == -1 ? 0 : FLAG_HAS_EXPIRES);
+    int flags = type | (expires == -1 ? 0 : FLAG_HAS_EXPIRES);
     mem.set(JAVA_LONG, itemOffset + REL_LINKS_FLAGS, links | flags);
     mem.set(JAVA_INT, itemOffset + REL_KEY_HASH, hash);
     mem.set(JAVA_INT, itemOffset + REL_XMIN, txn);
@@ -371,7 +398,7 @@ public class Memstore {
     }
 
     // Rewrite the item with an expires field.
-    return setRaw(k, get(k), expiration);
+    return setRaw(k, itemValue(offset), expiration, itemType(offset));
   }
 
   public synchronized boolean begin() {
@@ -425,16 +452,94 @@ public class Memstore {
   }
 
   public synchronized byte[] get(byte[] k) {
-    long offset = findItemOffsetExisting(k);
+    long offset = findItemOffsetTyped(k, TYPE_STRING);
+    if (offset < 0) return null;
+    return itemValue(offset);
+  }
+
+  // Adds vs to the left or the right of the list at k.
+  public synchronized boolean push(byte[] k, boolean left, byte[]... vs) {
+    long offset = findItemOffsetTyped(k, TYPE_LIST);
+    byte[] list;
+    int expires;
+
+    if (offset < 0) {
+      list = new byte[0];
+      expires = -1;
+    } else {
+      list = itemValue(offset);
+      expires = itemExpires(offset);
+    }
+
+    int size = list.length;
+    for (byte[] v : vs) size += 4 + v.length;
+
+    ByteBuffer b = ByteBuffer.allocate(size);
+    if (!left) b.put(list);
+    for (byte[] v : vs) b.putInt(v.length).put(v);
+    if (left) b.put(list);
+
+    return setRaw(k, b.array(), expires, TYPE_LIST);
+  }
+
+  // Returns the first element of the list at k and removes it
+  // from the stored list.
+  public synchronized byte[] lpop(byte[] k) {
+    long offset = findItemOffsetTyped(k, TYPE_LIST);
     if (offset < 0) return null;
 
-    int kLen = itemKeyLength(offset);
-    int vLen = itemValLength(offset);
+    byte[] list = itemValue(offset);
+    int firstEnd = 4 + ByteBuffer.wrap(list).getInt();
+    byte[] first = Arrays.copyOfRange(list, 4, firstEnd);
+    byte[] rest = Arrays.copyOfRange(list, firstEnd, list.length);
 
-    long vOffset = itemKeyOffset(offset) + kLen;
-    byte[] v = new byte[vLen];
-    MemorySegment.copy(mem, JAVA_BYTE, vOffset, v, 0, vLen);
+    // Empty lists are just deleted.
+    if (rest.length == 0) {
+      markItemDead(offset);
+    } else if (!setRaw(k, rest, itemExpires(offset), TYPE_LIST)) {
+      throw new RuntimeException("Out of memory.");
+    }
+    return first;
+  }
+
+  // Returns the list elements from start to stop, inclusive.
+  public synchronized List<byte[]> lrange(byte[] k, int start, int stop) {
+    long offset = findItemOffsetTyped(k, TYPE_LIST);
+    if (offset < 0) return List.of();
+
+    List<byte[]> elements = listElements(itemValue(offset));
+    int n = elements.size();
+    if (start < 0) start = Math.max(0, start + n);
+    if (stop < 0) stop += n;
+    stop = Math.min(stop, n - 1);
+    if (start > stop) return List.of();
+    return elements.subList(start, stop + 1);
+  }
+
+  // Hashes are implemented as lists with alternating field
+  // and value elements. HSET just appends to the list,
+  // so we have to find the last matching field in the list.
+  public synchronized byte[] hget(byte[] k, byte[] field) {
+    long offset = findItemOffsetTyped(k, TYPE_LIST);
+    if (offset < 0) return null;
+
+    List<byte[]> elements = listElements(itemValue(offset));
+    byte[] v = null;
+    for (int i = 0; i + 1 < elements.size(); i += 2) {
+      if (Arrays.equals(elements.get(i), field)) v = elements.get(i + 1);
+    }
     return v;
+  }
+
+  private static List<byte[]> listElements(byte[] list) {
+    List<byte[]> elements = new ArrayList<>();
+    ByteBuffer b = ByteBuffer.wrap(list);
+    while (b.hasRemaining()) {
+      byte[] e = new byte[b.getInt()];
+      b.get(e);
+      elements.add(e);
+    }
+    return elements;
   }
 
   public synchronized Long incr(byte[] k, long n) {

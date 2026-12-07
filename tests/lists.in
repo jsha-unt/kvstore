@@ -1,0 +1,27 @@
+LPUSH l item1
+RPUSH l item2
+LPUSH l item3
+LRANGE l 0 -1
+LRANGE l 1 1
+LRANGE l -2 -1
+LRANGE l 2 0
+LRANGE missing 0 -1
+LPOP l
+LRANGE l 0 -1
+EXISTS l
+LPOP l
+LPOP l
+EXISTS l
+LPOP l
+BEGIN
+RPUSH m a
+COMMIT
+BEGIN
+RPUSH m b
+LRANGE m 0 -1
+ABORT
+LRANGE m 0 -1
+SET s x
+LPUSH s y
+GET m
+GET s

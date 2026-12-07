@@ -67,6 +67,15 @@ public final class Main {
       return false;
     }
 
+    try {
+      return execute(kvstore, command);
+    } catch (RuntimeException e) {
+      System.err.println(e.getMessage());
+      return false;
+    }
+  }
+
+  private static boolean execute(KVStore kvstore, Command command) {
     String[] a = command.args();
     switch (command.name()) {
       case ABORT -> {
@@ -104,6 +113,19 @@ public final class Main {
         byte[] v = kvstore.get(a[0].getBytes());
         System.out.println(v == null ? "" : new String(v));
       }
+      case HGET -> {
+        byte[] v = kvstore.hget(a[0].getBytes(), a[1].getBytes());
+        System.out.println(v == null ? "" : new String(v));
+      }
+      case HGETALL -> {
+        for (byte[] v : kvstore.hgetall(a[0].getBytes())) {
+          System.out.println(new String(v));
+        }
+      }
+      case HSET -> {
+        return maybe(
+            kvstore.hset(a[0].getBytes(), a[1].getBytes(), a[2].getBytes()), "Out of memory.");
+      }
       case INCR -> {
         return incr(kvstore, a[0].getBytes(), 1);
       }
@@ -112,6 +134,20 @@ public final class Main {
           Thread.sleep(Long.parseLong(a[0]));
         } catch (InterruptedException e) {
 
+        }
+      }
+      case LPOP -> {
+        byte[] v = kvstore.lpop(a[0].getBytes());
+        System.out.println(v == null ? "" : new String(v));
+      }
+      case LPUSH -> {
+        return maybe(kvstore.lpush(a[0].getBytes(), a[1].getBytes()), "Out of memory.");
+      }
+      case LRANGE -> {
+        int start = Integer.parseInt(a[1]);
+        int stop = Integer.parseInt(a[2]);
+        for (byte[] v : kvstore.lrange(a[0].getBytes(), start, stop)) {
+          System.out.println(new String(v));
         }
       }
       case MGET -> {
@@ -142,6 +178,9 @@ public final class Main {
           System.out.println(new String(k));
         }
         System.out.println("END");
+      }
+      case RPUSH -> {
+        return maybe(kvstore.rpush(a[0].getBytes(), a[1].getBytes()), "Out of memory.");
       }
       case SET -> {
         if (!kvstore.set(a[0].getBytes(), a[1].getBytes())) {

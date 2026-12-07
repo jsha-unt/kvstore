@@ -84,8 +84,40 @@ public class KVStore {
     return v;
   }
 
+  public byte[] lpop(byte[] k) {
+    record("LPOP", k);
+    return memstore.lpop(k);
+  }
+
+  public byte[] hget(byte[] k, byte[] field) {
+    return memstore.hget(k, field);
+  }
+
+  public List<byte[]> hgetall(byte[] k) {
+    return memstore.lrange(k, 0, -1);
+  }
+
+  public boolean hset(byte[] k, byte[] field, byte[] v) {
+    record("HSET", k, field, v);
+    return memstore.push(k, false, field, v);
+  }
+
+  public boolean lpush(byte[] k, byte[] v) {
+    record("LPUSH", k, v);
+    return memstore.push(k, true, v);
+  }
+
+  public List<byte[]> lrange(byte[] k, int start, int stop) {
+    return memstore.lrange(k, start, stop);
+  }
+
   public List<byte[]> range(byte[] start, byte[] end) {
     return memstore.range(start, end);
+  }
+
+  public boolean rpush(byte[] k, byte[] v) {
+    record("RPUSH", k, v);
+    return memstore.push(k, false, v);
   }
 
   public boolean set(byte[] k, byte[] v) {
