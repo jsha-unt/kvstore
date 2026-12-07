@@ -42,3 +42,15 @@ The build step already runs the tests.
 ```bash
 docker build -t kvstore .
 ```
+
+To run with gradebot, it is easier to extract the jar from the image and run gradebot on the jar directly.
+This requires JDK 22 or later.
+
+```bash
+docker build -t kvstore .
+id=$(docker create kvstore)
+mkdir -p target
+docker cp "$id:/kvstore.jar" target/kvstore-0.1.0.jar
+docker rm "$id"
+./gradebot/gradebot project-1 --dir . --run "java -jar target/kvstore-0.1.0.jar"
+```
